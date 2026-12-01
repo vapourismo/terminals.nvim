@@ -102,12 +102,12 @@ installed.
 
 `current()` is Lua-only; no Vim command is provided for this query.
 
-`new()` always uses the input mode configured in Snacks.
-`toggle()`, `prev()`, `next()`, `move()`, and `send()` accept an
-optional `start_insert` boolean. Set it to `false` to read terminal output in
-Normal mode, or `true` to type into the running terminal immediately. It
-applies only when that call focuses a terminal. Omit it to use the usual
-Snacks behavior on that call.
+New terminals always enter Terminal mode for input when created in the
+foreground, including shells created by `toggle()` and `send()`.
+When focusing an existing terminal, `toggle()`, `prev()`, `next()`, `move()`,
+and `send()` accept an optional `start_insert` boolean. Set it to `false` to
+read output in Normal mode or `true` to type into the running terminal.
+Omit it to use the usual Snacks behavior for that visit.
 
 ```lua
 vim.keymap.set("n", "<leader>t", function()

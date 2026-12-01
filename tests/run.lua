@@ -136,18 +136,18 @@ local function with_cleanup(callback, cleanup)
   end
 end
 
-local function with_stopinsert_spy(callback)
-  local stopinsert = vim.cmd.stopinsert
+local function with_command_spy(command, callback)
+  local original = vim.cmd[command]
   local calls = 0
   with_cleanup(function()
-    vim.cmd.stopinsert = function()
+    vim.cmd[command] = function()
       calls = calls + 1
     end
     callback(function()
       return calls
     end)
   end, function()
-    vim.cmd.stopinsert = stopinsert
+    vim.cmd[command] = original
   end)
 end
 
@@ -294,7 +294,7 @@ test("forwards per-terminal environments without leaking between creations", fun
   )
 end)
 
-test("applies start_insert only when the call focuses a terminal", function()
+test("enters Terminal mode on creation and honors start_insert when refocusing", function()
   vim.cmd.tabnew()
   cd(directory("start-insert"))
   terminals.setup()
@@ -308,40 +308,39 @@ test("applies start_insert only when the call focuses a terminal", function()
       changes[#changes + 1] = { vim.api.nvim_get_current_buf(), false }
     end
 
-    local first = terminals.new(nil, { start_insert = false })
-    same(first.opts.start_insert, nil, "new should inherit the Snacks start_insert setting")
-    same(first.opts.auto_insert, nil, "new should inherit the Snacks auto_insert setting")
-    same(changes, {}, "new should defer to Snacks even when passed start_insert=false")
+    local first = terminals.toggle({ start_insert = false })
+    same(table.remove(changes), { first.buf, true }, "toggle should enter Terminal mode when creating a shell")
     terminals.toggle()
     same(terminals.toggle({ start_insert = false }), first, "toggle should restore the terminal")
-    same(changes, { { first.buf, false } }, "toggle should restore in Normal mode on request")
+    same(table.remove(changes), { first.buf, false }, "toggle should restore in Normal mode on request")
     terminals.toggle({ start_insert = true })
-    same(#changes, 1, "hiding should leave the editor's mode alone")
+    same(changes, {}, "hiding should leave the editor's mode alone")
     same(terminals.toggle({ start_insert = true }), first, "toggle should reuse the terminal")
-    same(changes[2], { first.buf, true }, "toggle should enter Terminal mode on restore")
+    same(table.remove(changes), { first.buf, true }, "toggle should enter Terminal mode on restore")
     terminals.toggle()
     terminals.toggle()
-    same(#changes, 2, "an option-free restore should defer to Snacks")
+    same(changes, {}, "an option-free restore should defer to Snacks")
 
-    local second = terminals.new(nil, { start_insert = true })
-    same(second.opts.start_insert, nil, "new should leave Snacks in control for either boolean")
-    same(#changes, 2, "new should defer to Snacks even when passed start_insert=true")
+    local second = terminals.new(nil, { start_insert = false })
+    same(table.remove(changes), { second.buf, true }, "new should enter Terminal mode")
+    same(second.opts.start_insert, nil, "creation should preserve Snacks settings for later visits")
+    same(second.opts.auto_insert, nil, "creation should preserve the Snacks auto_insert setting")
     terminals.prev({ start_insert = false })
+    same(table.remove(changes), { first.buf, false }, "prev should set the selected terminal's mode")
     terminals.next({ start_insert = true })
-    same(changes[3], { first.buf, false }, "prev should set the selected terminal's mode")
-    same(changes[4], { second.buf, true }, "next should set the selected terminal's mode")
+    same(table.remove(changes), { second.buf, true }, "next should set the selected terminal's mode")
     terminals.move({ position = "right", start_insert = false })
-    same(changes[5], { second.buf, false }, "move should set the destination window's mode")
+    same(table.remove(changes), { second.buf, false }, "move should set the destination window's mode")
 
-    local shell = terminals.toggle({ position = "bottom", start_insert = false })
-    same(changes[6], { shell.buf, false }, "toggle should apply the option when creating a shell")
+    local shell = terminals.toggle({ position = "bottom" })
+    same(table.remove(changes), { shell.buf, true }, "an option-free toggle should also create in Terminal mode")
     terminals.new(nil, { cwd = directory("start-insert-background"), start_insert = true })
-    same(#changes, 6, "background creation should leave the current mode alone")
+    same(changes, {}, "background creation should leave the current mode alone")
 
     terminals.toggle({ position = "bottom" })
     shell:exit(17)
     terminals.toggle({ position = "bottom", start_insert = true })
-    same(changes[7], { shell.buf, false }, "a restored failed terminal should stay in Normal mode")
+    same(changes, { { shell.buf, false } }, "a restored failed terminal should stay in Normal mode")
   end, function()
     vim.cmd.startinsert, vim.cmd.stopinsert = startinsert, stopinsert
     vim.cmd.tabclose()
@@ -541,7 +540,7 @@ test("targets visible, hidden, and empty position groups for delivery", function
     same(vim.api.nvim_get_current_win(), main_win, "ambiguous delivery should not move focus")
 
     select_visual(buf, "v", 1, 2, 1, 2)
-    with_stopinsert_spy(function(calls)
+    with_command_spy("stopinsert", function(calls)
       local target = terminals.send({ position = "right", start_insert = false })
       same(target, right, "an explicit position should select among visible terminals")
       same(calls(), 1, "send should apply the requested mode when focusing a visible terminal")
@@ -562,9 +561,9 @@ test("targets visible, hidden, and empty position groups for delivery", function
     opened = #stub.opened
     select_visual(buf, "V", 2, 1, 2, 1)
     local created
-    with_stopinsert_spy(function(calls)
+    with_command_spy("startinsert", function(calls)
       created = terminals.send({ position = "top", start_insert = false })
-      same(calls(), 1, "send should apply the requested mode when creating a terminal")
+      same(calls(), 1, "send should enter Terminal mode when creating a terminal")
     end)
     same(created, stub.opened[#stub.opened], "an empty explicit position should return its created terminal")
     same(#stub.opened, opened + 1, "an empty explicit position should create one terminal")
@@ -748,7 +747,7 @@ test("handles spontaneous process exits by status", function()
   cd(dir)
   local notifications = #stub.notifications
 
-  with_stopinsert_spy(function(stopinsert_calls)
+  with_command_spy("stopinsert", function(stopinsert_calls)
     local failed = terminals.new("failure")
     local failed_buffer = failed.buf
     failed:exit(17)
@@ -783,7 +782,7 @@ test("keeps background failures from changing the focused mode", function()
   cd(directory("background-failure-mode"))
   local notifications = #stub.notifications
 
-  with_stopinsert_spy(function(stopinsert_calls)
+  with_command_spy("stopinsert", function(stopinsert_calls)
     local background = terminals.new("background")
     local focused = terminals.new("focused")
     falsy(background:win_valid(), "the background terminal should be hidden before it fails")

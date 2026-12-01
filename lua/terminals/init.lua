@@ -5,7 +5,7 @@ local M = {}
 
 ---@class terminals.ScopeOptions
 ---@field position? string
----@field start_insert? boolean
+---@field start_insert? boolean Input mode when focusing an existing terminal.
 
 ---@class terminals.NewOptions
 ---@field position? string
@@ -1295,11 +1295,12 @@ function M.current()
   }
 end
 
+---Create a terminal and enter Terminal mode if it opens in the foreground.
 ---@param cmd? string|string[]
----@param opts terminals.NewOptions
----@param start_insert? boolean
+---@param opts? terminals.NewOptions
 ---@return snacks.terminal
-local function create_terminal(cmd, opts, start_insert)
+function M.new(cmd, opts)
+  opts = opts or {}
   local owner, base, position, previous = applicable_scope(opts.position)
   local cwd = resolve_cwd(opts.cwd, base)
   local group_cwd = opts.group and base or cwd
@@ -1358,7 +1359,7 @@ local function create_terminal(cmd, opts, start_insert)
 
   without_winleave(function()
     if foreground then
-      focus_window(entry, start_insert)
+      focus_window(entry, true)
     else
       terminal:hide()
     end
@@ -1367,14 +1368,6 @@ local function create_terminal(cmd, opts, start_insert)
     hide_departed_float(previous, position)
   end
   return terminal
-end
-
----Create a terminal using Snacks' configured input mode.
----@param cmd? string|string[]
----@param opts? terminals.NewOptions
----@return snacks.terminal
-function M.new(cmd, opts)
-  return create_terminal(cmd, opts or {})
 end
 
 ---@param owner integer
@@ -1636,7 +1629,7 @@ function M.toggle(opts)
   local owner, group_cwd, position = applicable_scope(opts and opts.position)
   local group = prune(owner, group_cwd, position)
   if not group then
-    return create_terminal(nil, { position = position }, opts and opts.start_insert)
+    return M.new(nil, { position = position })
   end
 
   local entry = group.terminals[group.active]
@@ -1703,7 +1696,7 @@ function M.send(opts)
   if entry then
     terminal = focus(entry, opts.start_insert)
   else
-    terminal = create_terminal(nil, { cwd = target_cwd, position = position }, opts.start_insert)
+    terminal = M.new(nil, { cwd = target_cwd, position = position })
   end
 
   local channel = terminal_channel(terminal)
