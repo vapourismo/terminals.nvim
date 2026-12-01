@@ -142,6 +142,15 @@ COMMANDS                                                *terminals-commands*
 ==============================================================================
 LUA API                                                    *terminals-api*
 
+                                                     *terminals-start_insert*
+toggle(), prev(), next(), move(), and send() accept an optional
+{opts.start_insert} boolean. Set it to false to focus the terminal in Normal
+mode, or true to enter Terminal mode for input. The option applies only to
+the current call. Omit it to use the usual Snacks behavior. To inspect the
+selected terminal when toggling it open, use >lua
+
+    require("terminals").toggle({ start_insert = false })
+<
 setup({opts})                                     *terminals.setup()*
     Configure terminals created in the future. {opts.position} sets the
     default position and may be "float", "top", "bottom", "left", or "right".
@@ -184,8 +193,9 @@ new({cmd}, {opts})                                   *terminals.new()*
     a persistent winbar title, {opts.cwd} sets the process working directory,
     {opts.group} controls current-group retention, and {opts.env} sets a
     per-creation process environment. {opts.position} sets the window position
-    and completes the group scope within the current tab. Returns the new
-    Snacks terminal object. For example:
+    and completes the group scope within the current tab. new() always uses
+    the input mode configured in Snacks. Returns the new Snacks terminal
+    object. For example:
     >lua
 
         require("terminals").new("npm test", {
@@ -279,7 +289,8 @@ toggle({opts})                                    *terminals.toggle()*
     Hide or show the selected terminal and return its Snacks object. {opts} is
     optional; {opts.position} targets a position using the same resolution as
     prev() and next(). If that exact current-tab group is empty, create and
-    return a new shell terminal at the resolved position.
+    return a new shell terminal at the resolved position. To choose the mode
+    when showing or creating the terminal, see |terminals-start_insert|.
 
 send({opts})                                        *terminals.send()*
     Capture the active characterwise or linewise Visual selection, focus a

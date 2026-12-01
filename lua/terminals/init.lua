@@ -3,21 +3,21 @@ local M = {}
 ---@class terminals.Config
 ---@field position? string
 
+---@class terminals.ScopeOptions
+---@field position? string
+---@field start_insert? boolean
+
 ---@class terminals.NewOptions
+---@field position? string
 ---@field title? string
 ---@field cwd? string
 ---@field group? boolean
----@field position? string
 ---@field env? table<string, string>
 
----@class terminals.ScopeOptions
----@field position? string
-
----@class terminals.SendOptions
----@field position? string
+---@class terminals.SendOptions: terminals.ScopeOptions
 ---@field _command? table
 
----@class terminals.MoveOptions
+---@class terminals.MoveOptions: terminals.ScopeOptions
 ---@field position string
 
 ---@class terminals.Current
@@ -511,25 +511,48 @@ local function select_entry(entry)
 end
 
 ---@param entry terminals.Entry
-local function focus(entry)
-  local previous = focused_entry()
-  select_entry(entry)
-  without_winleave(function()
-    hide_visible(entry.owner, entry.position, entry.terminal)
-    entry.terminal:show()
-    enforce_side_window(entry.owner, entry.position, entry.terminal)
-    entry.terminal:focus()
-  end)
-  hide_departed_float(previous, entry.position)
-  set_attention(entry, false)
-  return entry.terminal
-end
-
----@param entry terminals.Entry
 ---@return boolean
 local function entry_focused(entry)
   return entry.terminal.win == vim.api.nvim_get_current_win()
     and entry.terminal.buf == vim.api.nvim_get_current_buf()
+end
+
+---@param entry terminals.Entry
+---@param start_insert? boolean
+local function focus_window(entry, start_insert)
+  entry.terminal:show()
+  enforce_side_window(entry.owner, entry.position, entry.terminal)
+  entry.terminal:focus()
+  if start_insert == nil or not entry_focused(entry) then
+    return
+  end
+
+  -- A window change can carry the source window's Visual selection along.
+  local mode = vim.fn.mode()
+  if mode == "v" or mode == "V" or mode == "\22" then
+    vim.cmd.normal({ bang = true, args = { "\27" } })
+  end
+  -- Snacks captures its insert options at creation. Apply the per-call mode
+  -- after its window and buffer entry callbacks have run.
+  if start_insert and entry.exit_status == nil then
+    vim.cmd.startinsert()
+  else
+    vim.cmd.stopinsert()
+  end
+end
+
+---@param entry terminals.Entry
+---@param start_insert? boolean
+local function focus(entry, start_insert)
+  local previous = focused_entry()
+  select_entry(entry)
+  without_winleave(function()
+    hide_visible(entry.owner, entry.position, entry.terminal)
+    focus_window(entry, start_insert)
+  end)
+  hide_departed_float(previous, entry.position)
+  set_attention(entry, false)
+  return entry.terminal
 end
 
 ---@param entry terminals.Entry
@@ -1272,12 +1295,11 @@ function M.current()
   }
 end
 
----Create a terminal, focusing it when its target group directory is applicable.
 ---@param cmd? string|string[]
----@param opts? terminals.NewOptions
+---@param opts terminals.NewOptions
+---@param start_insert? boolean
 ---@return snacks.terminal
-function M.new(cmd, opts)
-  opts = opts or {}
+local function create_terminal(cmd, opts, start_insert)
   local owner, base, position, previous = applicable_scope(opts.position)
   local cwd = resolve_cwd(opts.cwd, base)
   local group_cwd = opts.group and base or cwd
@@ -1336,9 +1358,7 @@ function M.new(cmd, opts)
 
   without_winleave(function()
     if foreground then
-      terminal:show()
-      enforce_side_window(owner, position, terminal)
-      terminal:focus()
+      focus_window(entry, start_insert)
     else
       terminal:hide()
     end
@@ -1347,6 +1367,14 @@ function M.new(cmd, opts)
     hide_departed_float(previous, position)
   end
   return terminal
+end
+
+---Create a terminal using Snacks' configured input mode.
+---@param cmd? string|string[]
+---@param opts? terminals.NewOptions
+---@return snacks.terminal
+function M.new(cmd, opts)
+  return create_terminal(cmd, opts or {})
 end
 
 ---@param owner integer
@@ -1546,9 +1574,7 @@ function M.move(opts)
     -- This also captures the destination's latest side width before hiding it.
     hide_visible(owner, position, entry.terminal)
     reconfigure_position(entry, position)
-    entry.terminal:show()
-    enforce_side_window(owner, position, entry.terminal)
-    entry.terminal:focus()
+    focus_window(entry, opts.start_insert)
   end)
 
   if is_split(source_position) then
@@ -1586,7 +1612,7 @@ local function cycle(offset, opts)
   end
 
   group.active = ((group.active - 1 + offset) % #group.terminals) + 1
-  return focus(group.terminals[group.active])
+  return focus(group.terminals[group.active], opts and opts.start_insert)
 end
 
 ---Select and focus the previous terminal for the applicable group directory and position.
@@ -1610,7 +1636,7 @@ function M.toggle(opts)
   local owner, group_cwd, position = applicable_scope(opts and opts.position)
   local group = prune(owner, group_cwd, position)
   if not group then
-    return M.new(nil, { position = position })
+    return create_terminal(nil, { position = position }, opts and opts.start_insert)
   end
 
   local entry = group.terminals[group.active]
@@ -1621,7 +1647,7 @@ function M.toggle(opts)
     end)
     return entry.terminal
   end
-  return focus(entry)
+  return focus(entry, opts and opts.start_insert)
 end
 
 ---Focus a managed terminal and insert a reference to the current Visual selection.
@@ -1675,9 +1701,9 @@ function M.send(opts)
 
   local terminal
   if entry then
-    terminal = focus(entry)
+    terminal = focus(entry, opts.start_insert)
   else
-    terminal = M.new(nil, { cwd = target_cwd, position = position })
+    terminal = create_terminal(nil, { cwd = target_cwd, position = position }, opts.start_insert)
   end
 
   local channel = terminal_channel(terminal)

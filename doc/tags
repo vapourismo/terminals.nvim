@@ -20,6 +20,7 @@ terminals-contents	terminals.txt	/*terminals-contents*
 terminals-introduction	terminals.txt	/*terminals-introduction*
 terminals-requirements	terminals.txt	/*terminals-requirements*
 terminals-setup	terminals.txt	/*terminals-setup*
+terminals-start_insert	terminals.txt	/*terminals-start_insert*
 terminals-t-attention	terminals.txt	/*terminals-t-attention*
 terminals.close()	terminals.txt	/*terminals.close()*
 terminals.current()	terminals.txt	/*terminals.current()*

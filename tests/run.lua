@@ -294,6 +294,60 @@ test("forwards per-terminal environments without leaking between creations", fun
   )
 end)
 
+test("applies start_insert only when the call focuses a terminal", function()
+  vim.cmd.tabnew()
+  cd(directory("start-insert"))
+  terminals.setup()
+  local startinsert, stopinsert = vim.cmd.startinsert, vim.cmd.stopinsert
+  local changes = {}
+  with_cleanup(function()
+    vim.cmd.startinsert = function()
+      changes[#changes + 1] = { vim.api.nvim_get_current_buf(), true }
+    end
+    vim.cmd.stopinsert = function()
+      changes[#changes + 1] = { vim.api.nvim_get_current_buf(), false }
+    end
+
+    local first = terminals.new(nil, { start_insert = false })
+    same(first.opts.start_insert, nil, "new should inherit the Snacks start_insert setting")
+    same(first.opts.auto_insert, nil, "new should inherit the Snacks auto_insert setting")
+    same(changes, {}, "new should defer to Snacks even when passed start_insert=false")
+    terminals.toggle()
+    same(terminals.toggle({ start_insert = false }), first, "toggle should restore the terminal")
+    same(changes, { { first.buf, false } }, "toggle should restore in Normal mode on request")
+    terminals.toggle({ start_insert = true })
+    same(#changes, 1, "hiding should leave the editor's mode alone")
+    same(terminals.toggle({ start_insert = true }), first, "toggle should reuse the terminal")
+    same(changes[2], { first.buf, true }, "toggle should enter Terminal mode on restore")
+    terminals.toggle()
+    terminals.toggle()
+    same(#changes, 2, "an option-free restore should defer to Snacks")
+
+    local second = terminals.new(nil, { start_insert = true })
+    same(second.opts.start_insert, nil, "new should leave Snacks in control for either boolean")
+    same(#changes, 2, "new should defer to Snacks even when passed start_insert=true")
+    terminals.prev({ start_insert = false })
+    terminals.next({ start_insert = true })
+    same(changes[3], { first.buf, false }, "prev should set the selected terminal's mode")
+    same(changes[4], { second.buf, true }, "next should set the selected terminal's mode")
+    terminals.move({ position = "right", start_insert = false })
+    same(changes[5], { second.buf, false }, "move should set the destination window's mode")
+
+    local shell = terminals.toggle({ position = "bottom", start_insert = false })
+    same(changes[6], { shell.buf, false }, "toggle should apply the option when creating a shell")
+    terminals.new(nil, { cwd = directory("start-insert-background"), start_insert = true })
+    same(#changes, 6, "background creation should leave the current mode alone")
+
+    terminals.toggle({ position = "bottom" })
+    shell:exit(17)
+    terminals.toggle({ position = "bottom", start_insert = true })
+    same(changes[7], { shell.buf, false }, "a restored failed terminal should stay in Normal mode")
+  end, function()
+    vim.cmd.startinsert, vim.cmd.stopinsert = startinsert, stopinsert
+    vim.cmd.tabclose()
+  end)
+end)
+
 test("returns current metadata only for an exactly focused managed terminal", function()
   local dir = directory("current-focus")
   cd(dir)
@@ -487,7 +541,12 @@ test("targets visible, hidden, and empty position groups for delivery", function
     same(vim.api.nvim_get_current_win(), main_win, "ambiguous delivery should not move focus")
 
     select_visual(buf, "v", 1, 2, 1, 2)
-    same(terminals.send({ position = "right" }), right, "an explicit position should select among visible terminals")
+    with_stopinsert_spy(function(calls)
+      local target = terminals.send({ position = "right", start_insert = false })
+      same(target, right, "an explicit position should select among visible terminals")
+      same(calls(), 1, "send should apply the requested mode when focusing a visible terminal")
+      same(vim.fn.mode(), "n", "receiving the selection in Normal mode should end Visual mode")
+    end)
     same(sent[#sent], { channel = 299, data = "target.lua:1:2-1:2" }, "explicit visible delivery payload")
     current_is(right)
 
@@ -502,7 +561,11 @@ test("targets visible, hidden, and empty position groups for delivery", function
     left:hide()
     opened = #stub.opened
     select_visual(buf, "V", 2, 1, 2, 1)
-    local created = terminals.send({ position = "top" })
+    local created
+    with_stopinsert_spy(function(calls)
+      created = terminals.send({ position = "top", start_insert = false })
+      same(calls(), 1, "send should apply the requested mode when creating a terminal")
+    end)
     same(created, stub.opened[#stub.opened], "an empty explicit position should return its created terminal")
     same(#stub.opened, opened + 1, "an empty explicit position should create one terminal")
     same(created.cmd, nil, "an empty group should create a shell terminal")

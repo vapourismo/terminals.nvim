@@ -102,6 +102,19 @@ installed.
 
 `current()` is Lua-only; no Vim command is provided for this query.
 
+`new()` always uses the input mode configured in Snacks.
+`toggle()`, `prev()`, `next()`, `move()`, and `send()` accept an
+optional `start_insert` boolean. Set it to `false` to read terminal output in
+Normal mode, or `true` to type into the running terminal immediately. It
+applies only when that call focuses a terminal. Omit it to use the usual
+Snacks behavior on that call.
+
+```lua
+vim.keymap.set("n", "<leader>t", function()
+  require("terminals").toggle({ start_insert = false })
+end)
+```
+
 `TermNew` forwards its command-line arguments as one shell string and provides
 shell-command completion. Passing no command creates a terminal using the shell
 configured by Snacks.
